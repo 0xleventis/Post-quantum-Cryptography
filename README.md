@@ -31,9 +31,10 @@ Signing two different messages with the same WOTS leaf leaks the key. The defens
 contracts/WOTS.sol                 WOTS+ verify + Merkle root recompute (assembly hot loop)
 contracts/QuantumAccount.sol       ERC-4337 account, leaf tracking, in-signature key rotation
 contracts/QuantumAccountFactory.sol CREATE2 factory (address = f(PQ key) → counterfactual, unfrontrunnable)
-sdk/pq.ts                          Key trees, signing, ledger, auto-rotation, WASM fast path
-test/QuantumAccount.test.ts        14 tests against the real v0.7 EntryPoint
+sdk/pq.ts                          Key trees, signing, ledger, auto-rotation, WASM fast path, self-verification
+test/QuantumAccount.test.ts        15 tests against the real v0.7 EntryPoint
 scripts/deploy.ts                  Base Sepolia / Base deploy
+web/                               Scanner + vault + migration app (Vite/React), CDP bundler proxy, e2e test
 ```
 
 ## Numbers (local EntryPoint)
@@ -47,8 +48,10 @@ scripts/deploy.ts                  Base Sepolia / Base deploy
 ```bash
 npm install --legacy-peer-deps
 npm test
-DEPLOYER_KEY=0x... npm run deploy:sepolia
+DEPLOYER_KEY=0x... npm run deploy:sepolia   # prints the factory address for web/.env
 ```
+
+Then see [web/README.md](web/README.md) to run and deploy the app.
 
 ## Known limits (honest list)
 
@@ -60,7 +63,8 @@ DEPLOYER_KEY=0x... npm run deploy:sepolia
 
 ## Roadmap
 
-1. Exposure scanner: flag Base addresses whose public key is already on-chain (any address that has sent a tx).
-2. Web app: create vault → one-click migrate ETH/ERC-20/NFTs → send/swap, with the bundler + paymaster wired in.
-3. PQ guardian recovery, plus a session-key module for low-value spending.
-4. Audit → Base mainnet.
+- [x] Exposure scanner: flags Base addresses whose public key is already on-chain
+- [x] Web app: create vault, migrate ETH and ERC-20s, send, with the CDP bundler and paymaster
+- [ ] NFT migration, swaps from the vault
+- [ ] PQ guardian recovery, plus a session-key module for low-value spending
+- [ ] Audit, then Base mainnet

@@ -91,7 +91,7 @@ export class PQKeyTree {
   private readonly chain: ReturnType<typeof makeChainer>;
   private levels: Uint8Array[][] = []; // levels[0] = leaves
 
-  constructor(masterSeed: Uint8Array, epoch: number, height: number) {
+  constructor(masterSeed: Uint8Array, epoch: number, height: number, cachedLevels?: string[][]) {
     if (masterSeed.length !== 32) throw new Error("master seed must be 32 bytes");
     if (height < 2 || height > 20) throw new Error("height out of range");
     this.height = height;
@@ -100,7 +100,17 @@ export class PQKeyTree {
     this.skSeed = keccak_256(cat(tag("QV1/sk"), masterSeed, u256(BigInt(epoch))));
     this.pubSeed = keccak_256(cat(tag("QV1/pub"), masterSeed, u256(BigInt(epoch))));
     this.chain = makeChainer(this.pubSeed);
-    this.build();
+    if (cachedLevels && cachedLevels.length === height + 1 && cachedLevels[0].length === 1 << height) {
+      // Public Merkle nodes only (no secrets). Signatures are self-verified before use.
+      this.levels = cachedLevels.map((lvl) => lvl.map((h) => getBytes(h)));
+    } else {
+      this.build();
+    }
+  }
+
+  /** Public Merkle nodes, safe to cache in plain storage. */
+  exportLevels(): string[][] {
+    return this.levels.map((lvl) => lvl.map((n) => hexlify(n)));
   }
 
   private sk(leaf: number, chain: number) {
@@ -152,6 +162,28 @@ export class PQKeyTree {
     const d = digits(m);
     return d.map((di, i) => hexlify(this.chain(leaf, i, 0, di, this.sk(leaf, i))));
   }
+}
+
+/** Recompute the WOTS leaf from a signature (mirror of WOTS.leafFromSig). */
+export function leafFromSig(pubSeed: Uint8Array, leaf: number, m: Uint8Array, sig: string[]): Uint8Array {
+  const chain = makeChainer(pubSeed);
+  const d = digits(m);
+  const pk = sig.map((x, i) => chain(leaf, i, d[i], W_MAX - d[i], getBytes(x)));
+  return keccak_256(cat(pubSeed, u256(adrs(T_LEAF, BigInt(leaf), 0n, 0n)), ...pk));
+}
+
+/** Mirror of WOTS.rootFromPath. */
+export function rootFromPath(pubSeed: Uint8Array, leafHash: Uint8Array, leaf: number, path: string[]): string {
+  let node = leafHash;
+  let idx = leaf;
+  for (let h = 0; h < path.length; h++) {
+    const parent = idx >> 1;
+    const ad = u256(adrs(T_TREE, BigInt(h + 1), BigInt(parent), 0n));
+    const sib = getBytes(path[h]);
+    node = (idx & 1) === 0 ? keccak_256(cat(pubSeed, ad, node, sib)) : keccak_256(cat(pubSeed, ad, sib, node));
+    idx = parent;
+  }
+  return hexlify(node);
 }
 
 /** Same digest as QuantumAccount.digest(). */
@@ -209,11 +241,17 @@ export class QuantumSigner {
     private readonly masterSeed: Uint8Array,
     private readonly ledger: LeafLedger,
     readonly height = 10,
+    private readonly cache?: { load(epoch: number): string[][] | undefined; save(epoch: number, levels: string[][]): void },
   ) {}
 
   tree(epoch: number) {
     let t = this.trees.get(epoch);
-    if (!t) { t = new PQKeyTree(this.masterSeed, epoch, this.height); this.trees.set(epoch, t); }
+    if (!t) {
+      const cached = this.cache?.load(epoch);
+      t = new PQKeyTree(this.masterSeed, epoch, this.height, cached);
+      if (!cached) this.cache?.save(epoch, t.exportLevels());
+      this.trees.set(epoch, t);
+    }
     return t;
   }
 
@@ -252,15 +290,29 @@ export class QuantumSigner {
 
     const key = t.publicKey();
     const m = opDigest(key, userOpHash, leaf, rotation);
-    const signature = encodeSignature(leaf, t.wotsSign(leaf, m), t.authPath(leaf), rotation);
+    const wots = t.wotsSign(leaf, m);
+    const path = t.authPath(leaf);
+    // Self-check: never broadcast a signature the contract would reject.
+    if (rootFromPath(t.pubSeed, leafFromSig(t.pubSeed, leaf, m, wots), leaf, path) !== hexlify(t.root)) {
+      throw new Error("local signature self-check failed (corrupt key cache?)");
+    }
+    const signature = encodeSignature(leaf, wots, path, rotation);
     return { signature, leaf, epoch, rotatedTo: rotation };
   }
 
-  /** Dummy signature with correct size, for bundler gas estimation (consumes no leaf). */
-  static dummySignature(height: number): string {
+  /**
+   * Correctly-shaped dummy signature for bundler gas estimation. Consumes no leaf.
+   * Use the account's current nextLeaf so validation runs the full verification path.
+   */
+  static dummySignature(height: number, leaf = 0): string {
     const z = zeroPadValue("0x01", 32);
-    return encodeSignature(0, Array(LEN).fill(z), Array(height).fill(z));
+    const rotating = leaf >= (1 << height) - QuantumSigner.ROTATE_MARGIN;
+    const rot = rotating ? { root: z, pubSeed: z, height } : undefined;
+    return encodeSignature(leaf, Array(LEN).fill(z), Array(height).fill(z), rot);
   }
+
+  /** Cached public tree levels for an epoch (to persist and pass back via `cache`). */
+  exportTree(epoch: number) { return this.tree(epoch).exportLevels(); }
 }
 
 export const toHex32 = (v: bigint) => zeroPadValue(toBeHex(v), 32);

@@ -207,8 +207,29 @@ describe("QuantumAccount (post-quantum ERC-4337 wallet)", function () {
   });
 
   it("dummy signature has the real size for gas estimation", async () => {
-    const d = QuantumSigner.dummySignature(10);
+    const d = QuantumSigner.dummySignature(10, 1022);
     expect((d.length - 2) / 2).to.be.greaterThan(LEN * 32);
+  });
+});
+
+describe("SDK key cache", function () {
+  it("a tree restored from cached public levels signs valid signatures", async function () {
+    const s = keccak_256(new TextEncoder().encode("cache"));
+    const store = new Map<number, string[][]>();
+    const cache = { load: (e: number) => store.get(e), save: (e: number, l: string[][]) => void store.set(e, l) };
+    const a = new QuantumSigner(s, new MemoryLedger(), 4, cache);
+    const key = await a.currentKey();
+    expect(store.has(0)).to.equal(true);
+    const b = new QuantumSigner(s, new MemoryLedger(), 4, cache); // rebuilt from cache
+    const r = await b.signUserOpHash(ethers.ZeroHash, { root: key.root, nextLeaf: 3 });
+    expect(r.leaf).to.equal(3); // self-check inside signUserOpHash passed
+    // a corrupted cache must be caught before anything is broadcast
+    const bad = store.get(0)!.map((l) => [...l]);
+    bad[0][5] = ethers.ZeroHash;
+    const c = new QuantumSigner(s, new MemoryLedger(), 4, { load: () => bad, save: () => {} });
+    let threw = false;
+    try { await c.signUserOpHash(ethers.ZeroHash, { root: key.root, nextLeaf: 4 }); } catch { threw = true; }
+    expect(threw).to.equal(true);
   });
 });
 
