@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Field } from "../components/Field";
 import { scan, VERDICT } from "../lib/scanner";
-import { scanSolana, SOL_VERDICT } from "../solana/scanner";
 import type { Net } from "../lib/config";
 
 interface Model {
@@ -26,28 +25,16 @@ async function scanEvm(input: string, net: Net): Promise<Model> {
   };
 }
 
-async function scanSol(input: string): Promise<Model> {
-  const r = await scanSolana(input);
-  const v = SOL_VERDICT[r.exposure];
-  const pk = r.exposure === "exposed" ? "It is the address" : r.exposure === "quantum-safe" ? "No ed25519 key exists" : "None (program address)";
-  return {
-    address: r.address, ...v, safe: r.exposure === "quantum-safe",
-    facts: [{ label: "Public key", value: pk }],
-    holdings: r.holdings.map((h) => ({ display: h.display, symbol: h.symbol, key: String(h.mint) })),
-  };
-}
-
-export function ScanView({ net, solana, onMove }: { net: Net | null; solana: boolean; onMove: () => void }) {
+export function ScanView({ net, onMove }: { net: Net; onMove: () => void }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [res, setRes] = useState<Model | null>(null);
-  const chainName = solana ? "Solana" : net!.name;
 
   async function run(e: React.FormEvent) {
     e.preventDefault();
     setErr(""); setRes(null); setBusy(true);
-    try { setRes(solana ? await scanSol(input) : await scanEvm(input, net!)); }
+    try { setRes(await scanEvm(input, net)); }
     catch (x: any) { setErr(x?.message ?? String(x)); }
     finally { setBusy(false); }
   }
@@ -58,16 +45,15 @@ export function ScanView({ net, solana, onMove }: { net: Net | null; solana: boo
       <div className="scan-inner">
         <h1 className="display">Has your wallet already shown its public&nbsp;key?</h1>
         <p className="lede">
-          {solana
-            ? "On Solana, every wallet address is its public key. Today that's harmless. A large quantum computer could turn it into the private key."
-            : `Every address that has sent a transaction on ${chainName} has published its public key. Today that's harmless. A large quantum computer could turn it into the private key.`}
+          Every address that has sent a transaction on {net.name} has published its public key. Today that's
+          harmless. A large quantum computer could turn it into the private key.
         </p>
 
         <form className="probe" onSubmit={run}>
           <label htmlFor="addr" className="sr-only">Wallet address</label>
           <input
             id="addr" className="mono" spellCheck={false} autoComplete="off"
-            placeholder={solana ? "Paste any Solana address" : "0x… paste any Base address"}
+            placeholder="0x… paste any Base address"
             value={input} onChange={(e) => setInput(e.target.value)}
           />
           <button className="btn primary" disabled={busy || !input.trim()}>{busy ? "Scanning" : "Scan"}</button>
@@ -84,7 +70,7 @@ export function ScanView({ net, solana, onMove }: { net: Net | null; solana: boo
               <div>
                 <dt>Holdings at risk</dt>
                 <dd>
-                  {res.holdings.length === 0 ? (solana ? "No SOL or tokens" : "None of the tracked assets") : (
+                  {res.holdings.length === 0 ? "None of the tracked assets" : (
                     <ul className="holdings">
                       {res.holdings.map((h) => <li key={h.key}><span className="mono">{h.display}</span> {h.symbol}</li>)}
                     </ul>

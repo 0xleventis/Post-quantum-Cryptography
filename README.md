@@ -25,18 +25,6 @@ Signing two different messages with the same WOTS leaf leaks the key. The defens
 5. **SDK:** auto-rotates to the next key tree (derived from the same seed) two leaves before exhaustion.
 6. **ERC-1271 is disabled**, because an off-chain signature would consume a leaf the chain never sees.
 
-## Solana
-
-On Solana the vault is a [Blueshift WinterWallet](https://github.com/blueshift-gg/winterwallet), a deployed program
-(`winter5vMwvf51xrSVPTxbAAD6qiSTmPeRTSizMCQCa`) that moves funds only with a Winternitz signature and advances
-to a fresh key after every use. The same 24-word recovery phrase controls both your Base and your Solana vault,
-and it also works in Blueshift's own WinterWallet CLI.
-
-- **Scanner:** on Solana every normal wallet is exposed from creation, because the address *is* the ed25519 public key.
-- **Signer:** our TypeScript port (`web/src/solana/winternitz.ts`) matches Blueshift's Rust signer byte for byte on their golden fixtures.
-- **Fees:** a relayer pays network fees for vault sends, so a vault never needs an ordinary ed25519 key. Its policy refuses any transaction that passes the relayer's key into an instruction, because WinterWallet's inner calls inherit outer signers.
-- **Activation:** the first deposit from Phantom/Solflare/Backpack initializes the vault *and* deposits SOL in one transaction. WinterWallet's Initialize signature covers only a fixed tag, not the next key, so a copied signature could be used to initialize the vault first. Doing both in one transaction means a front-run moves nothing. Tokens are only sent after the vault is confirmed to be ours.
-
 ## Layout
 
 ```
@@ -46,10 +34,7 @@ contracts/QuantumAccountFactory.sol CREATE2 factory (address = f(PQ key) → cou
 sdk/pq.ts                          Key trees, signing, ledger, auto-rotation, WASM fast path, self-verification
 test/QuantumAccount.test.ts        15 tests against the real v0.7 EntryPoint
 scripts/deploy.ts                  Base Sepolia / Base deploy
-web/                               Scanner + vault + migration app (Vite/React), CDP bundler proxy, e2e tests
-web/src/solana/                    Solana scanner, WinterWallet vault, migration, Winternitz signer
-web/api/                           Server functions: CDP bundler proxy, Solana fee relayer
-web/vendor/winterwallet/           Blueshift's WinterWallet TS SDK + golden fixtures (MIT, vendored)
+web/                               Scanner + vault + migration app (Vite/React), CDP bundler proxy, e2e test
 ```
 
 ## Numbers (local EntryPoint)
@@ -81,7 +66,6 @@ Fixed on Base:
 | 7 | Two tabs could reserve the same leaf | Signing holds a Web Lock per vault |
 | 8 | No CSP; third-party fonts; no auto-lock | Strict CSP and security headers (`web/vercel.json`), bundled fonts, auto-lock after 10 min idle |
 
-Still open (Solana, deferred): a broadcast send that later fails can strand the vault's current key; the fee relayer needs fee reimbursement and a shared rate limit; a crash between reserving and signing leaves a stale "pending" state; the Solana side of #6/#7.
 
 ## Known limits (honest list)
 
@@ -95,8 +79,6 @@ Still open (Solana, deferred): a broadcast send that later fails can strand the 
 
 - [x] Exposure scanner: flags Base addresses whose public key is already on-chain
 - [x] Web app: create vault, migrate ETH and ERC-20s, send, with the CDP bundler and paymaster
-- [x] Solana: scanner, WinterWallet vault, SOL + SPL (incl. Token-2022) send and migration, fee relayer
-- [ ] Solana: first live mainnet run (the program is deployed; our flow is verified offline only)
 - [ ] NFT migration, swaps from the vault
 - [ ] PQ guardian recovery, plus a session-key module for low-value spending
 - [ ] Audit, then Base mainnet

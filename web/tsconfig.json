@@ -37,7 +37,6 @@
     "../sdk",
     "api",
     "e2e",
-    "src",
-    "vendor/winterwallet/src"
+    "src"
   ]
 }
