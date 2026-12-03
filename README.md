@@ -68,6 +68,21 @@ DEPLOYER_KEY=0x... npm run deploy:sepolia   # prints the factory address for web
 
 Then see [web/README.md](web/README.md) to run and deploy the app.
 
+## Security review (Dec 2026)
+
+Fixed on Base:
+
+| # | Issue | Fix |
+|---|---|---|
+| 1 | The app signed the userOpHash returned by the RPC; a malicious RPC could get a draining op signed | Hash computed locally (v0.7 formula, pinned EntryPoint + chain id); RPC only cross-checks, mismatch aborts |
+| 2 | Vault address came from the RPC; a malicious RPC could redirect migrations | CREATE2 address computed locally from the pinned factory; implementation = factory's first CREATE |
+| 3 | `/api/bundler` would sponsor gas for any smart account | Only QuantumVaults from our factory (initCode recomputed, or ERC-1967 slot checked), only `execute`/`executeBatch`, canonical EntryPoint and chain id, per-IP and per-vault rate limits (Upstash if configured) |
+| 6 | After a restore or cleared storage, a leaf with a still-pending signature could be signed again | Restored vaults skip 32 leaves on first use; key epoch found from the on-chain public seed |
+| 7 | Two tabs could reserve the same leaf | Signing holds a Web Lock per vault |
+| 8 | No CSP; third-party fonts; no auto-lock | Strict CSP and security headers (`web/vercel.json`), bundled fonts, auto-lock after 10 min idle |
+
+Still open (Solana, deferred): a broadcast send that later fails can strand the vault's current key; the fee relayer needs fee reimbursement and a shared rate limit; a crash between reserving and signing leaves a stale "pending" state; the Solana side of #6/#7.
+
 ## Known limits (honest list)
 
 - **Protects user funds, not the chain.** Base's sequencer, its L1 bridge, and Ethereum consensus still use classical crypto. That is fixed by the protocol roadmaps, not by an app.

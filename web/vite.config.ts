@@ -29,7 +29,7 @@ function devSolanaRelay(env: Record<string, string>): Plugin {
   };
 }
 
-function devBundlerProxy(key: string | undefined): Plugin {
+function devBundlerProxy(env: Record<string, string>): Plugin {
   return {
     name: "dev-bundler-proxy",
     configureServer(server) {
@@ -40,7 +40,8 @@ function devBundlerProxy(key: string | undefined): Plugin {
           const url = new URL(req.url ?? "", "http://x");
           let body: unknown = null;
           try { body = JSON.parse(raw); } catch { /* handled by forward */ }
-          const out = await forward(url.searchParams.get("network") ?? undefined, body, key);
+          const out = await forward(url.searchParams.get("network") ?? undefined, body, env, req.socket.remoteAddress ?? "dev")
+            .catch((e) => ({ status: 502, json: { jsonrpc: "2.0", id: null, error: { code: -32000, message: String(e?.message ?? e) } } }));
           res.statusCode = out.status;
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(out.json));
@@ -53,7 +54,7 @@ function devBundlerProxy(key: string | undefined): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   return {
-    plugins: [react(), devBundlerProxy(env.CDP_CLIENT_KEY), devSolanaRelay(env)],
+    plugins: [react(), devBundlerProxy(env), devSolanaRelay(env)],
     resolve: {
       // ../sdk is shared with the contracts package; make its imports resolve here.
       alias: {

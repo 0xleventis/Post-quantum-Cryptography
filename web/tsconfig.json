@@ -34,9 +34,10 @@
     }
   },
   "include": [
-    "src",
     "../sdk",
-    "vendor/winterwallet/src",
-    "e2e"
+    "api",
+    "e2e",
+    "src",
+    "vendor/winterwallet/src"
   ]
 }

@@ -2,7 +2,8 @@
  * Builds, signs and submits ERC-4337 v0.7 UserOperations for a QuantumVault
  * through the CDP bundler (+ optional CDP paymaster, ERC-7677).
  */
-import { Contract, Interface, concat, toBeHex, zeroPadValue, type BigNumberish } from "ethers";
+import { Contract, Interface, toBeHex, type BigNumberish } from "ethers";
+import { packUserOp, userOpHashV07 } from "./aa";
 import { QuantumSigner } from "@sdk/pq";
 import { ACCOUNT_ABI, ENTRYPOINT, ENTRYPOINT_ABI, FACTORY_ABI, type Net } from "./config";
 import { providerFor } from "./scanner";
@@ -13,6 +14,7 @@ export interface Call { to: string; value: bigint; data: string; }
 export interface VaultState {
   deployed: boolean;
   root: string;
+  pubSeed: string;
   nextLeaf: number;
   height: number;
   remaining: number;
@@ -40,42 +42,37 @@ export async function readVault(s: NetSession): Promise<VaultState> {
   const p = providerFor(s.net);
   const [code, balance] = await Promise.all([p.getCode(s.address), p.getBalance(s.address)]);
   if (code === "0x") {
-    return { deployed: false, root: s.initialKey.root, nextLeaf: 0, height: s.initialKey.height,
+    return { deployed: false, root: s.initialKey.root, pubSeed: s.initialKey.pubSeed, nextLeaf: 0, height: s.initialKey.height,
       remaining: 1 << s.initialKey.height, balance };
   }
   const k = await new Contract(s.address, ACCOUNT_ABI, p).pqKey();
   const height = Number(k.height);
   const nextLeaf = Number(k.nextLeaf);
-  return { deployed: true, root: k.root, nextLeaf, height, remaining: (1 << height) - nextLeaf, balance };
-}
-
-function pack(op: any) {
-  const initCode = op.factory ? concat([op.factory, op.factoryData]) : "0x";
-  const paymasterAndData = op.paymaster
-    ? concat([op.paymaster, zeroPadValue(hex(op.paymasterVerificationGasLimit), 16),
-      zeroPadValue(hex(op.paymasterPostOpGasLimit), 16), op.paymasterData ?? "0x"])
-    : "0x";
-  const two = (hi: bigint, lo: bigint) => zeroPadValue(hex((hi << 128n) | lo), 32);
-  return {
-    sender: op.sender,
-    nonce: BigInt(op.nonce),
-    initCode,
-    callData: op.callData,
-    accountGasLimits: two(BigInt(op.verificationGasLimit), BigInt(op.callGasLimit)),
-    preVerificationGas: BigInt(op.preVerificationGas),
-    gasFees: two(BigInt(op.maxPriorityFeePerGas), BigInt(op.maxFeePerGas)),
-    paymasterAndData,
-    signature: op.signature,
-  };
+  return { deployed: true, root: k.root, pubSeed: k.pubSeed, nextLeaf, height, remaining: (1 << height) - nextLeaf, balance };
 }
 
 export type Status = (msg: string) => void;
 
-export async function sendFromVault(
+type SendResult = { userOpHash: string; txHash?: string; leaf: number; rotated: boolean };
+
+/**
+ * #7: only one tab/window may sign for a vault at a time, so two tabs can never
+ * reserve the same one-time key. Uses the Web Locks API where available.
+ */
+export function sendFromVault(s: NetSession, calls: Call[], opts: { sponsor: boolean; onStatus: Status }): Promise<SendResult> {
+  const locks = (globalThis as any).navigator?.locks;
+  if (!locks) return sendUnlocked(s, calls, opts);
+  return locks.request(`qv-sign-${s.net.chainId}-${s.address.toLowerCase()}`, { ifAvailable: true }, (lock: unknown) => {
+    if (!lock) throw new Error("Another tab is signing from this vault. Finish there first.");
+    return sendUnlocked(s, calls, opts);
+  });
+}
+
+async function sendUnlocked(
   s: NetSession,
   calls: Call[],
   opts: { sponsor: boolean; onStatus: Status },
-): Promise<{ userOpHash: string; txHash?: string; leaf: number; rotated: boolean }> {
+): Promise<SendResult> {
   const { net } = s;
   const p = providerFor(net);
   const ep = new Contract(ENTRYPOINT, ENTRYPOINT_ABI, p);
@@ -146,9 +143,15 @@ export async function sendFromVault(
     }
   }
 
-  const userOpHashForSig: string = await ep.getUserOpHash(pack(op));
+  // #1: the hash we sign is computed locally from the op we built, with the pinned
+  // EntryPoint and chain id. The RPC's answer is only a cross-check.
+  const userOpHashForSig = userOpHashV07(op, ENTRYPOINT, net.chainId);
+  const rpcHash: string = await ep.getUserOpHash(packUserOp(op)).catch(() => userOpHashForSig);
+  if (rpcHash.toLowerCase() !== userOpHashForSig.toLowerCase()) {
+    throw new Error("The network returned an unexpected transaction hash, so nothing was signed. Check the RPC endpoint.");
+  }
   say("Signing with a one-time quantum-safe key");
-  const sig = await s.signer.signUserOpHash(userOpHashForSig, { root: st.root, nextLeaf: st.nextLeaf });
+  const sig = await s.signer.signUserOpHash(userOpHashForSig, { root: st.root, nextLeaf: st.nextLeaf, pubSeed: st.pubSeed });
   op.signature = sig.signature;
 
   say("Submitting");

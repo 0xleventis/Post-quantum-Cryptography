@@ -17,6 +17,7 @@ const CHAINS: { key: ChainKey; name: string }[] = [
 ];
 
 type Tab = "scan" | "vault" | "move";
+const IDLE_LOCK_MS = 10 * 60_000;
 const TABS: { id: Tab; label: string }[] = [
   { id: "scan", label: "Scan" },
   { id: "vault", label: "Vault" },
@@ -61,6 +62,18 @@ export default function App() {
       .finally(() => live && setOpening(false));
     return () => { live = false; };
   }, [entropy, netKey, isSol]);
+
+  // #8: lock automatically after 10 minutes without interaction, so an unattended
+  // unlocked tab doesn't keep the recovery phrase in memory.
+  useEffect(() => {
+    if (!entropy) return;
+    let last = Date.now();
+    const touch = () => { last = Date.now(); };
+    const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+    events.forEach((e) => window.addEventListener(e, touch, { passive: true }));
+    const timer = window.setInterval(() => { if (Date.now() - last > IDLE_LOCK_MS) setEntropy(null); }, 15_000);
+    return () => { events.forEach((e) => window.removeEventListener(e, touch)); window.clearInterval(timer); };
+  }, [entropy]);
 
   const session = sessions[netKey] ?? null;
 

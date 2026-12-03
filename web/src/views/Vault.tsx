@@ -166,7 +166,7 @@ function Restore({ onDone, onCancel }: { onDone: (e: Uint8Array) => void; onCanc
           </div>
         </form>
       ) : (
-        <PasswordStep busy={busy} onSubmit={async (pw) => { setBusy(true); onDone(await saveVault(normalize(phrase), pw)); }} />
+        <PasswordStep busy={busy} onSubmit={async (pw) => { setBusy(true); onDone(await saveVault(normalize(phrase), pw, true)); }} />
       )}
     </section>
   );

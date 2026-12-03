@@ -16,6 +16,7 @@ import { Contract, hexlify } from "ethers";
 import { QuantumSigner, enableFastHasher, type LeafLedger, type PQPublicKey } from "@sdk/pq";
 import { FACTORY_ABI, KEY_HEIGHT, type Net } from "./config";
 import { providerFor } from "./scanner";
+import { vaultAddress } from "./aa";
 
 const STORE = "qv:vault:v1";
 const enc = new TextEncoder();
@@ -24,7 +25,7 @@ export const newPhrase = () => generateMnemonic(wordlist, 256);
 export const isValidPhrase = (p: string) => validateMnemonic(normalize(p), wordlist);
 export const normalize = (p: string) => p.trim().toLowerCase().split(/\s+/).join(" ");
 
-interface Stored { salt: string; iv: string; ct: string; }
+interface Stored { salt: string; iv: string; ct: string; restored?: boolean; }
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -40,13 +41,18 @@ async function deriveKey(password: string, salt: Uint8Array) {
 export const hasStoredVault = () => !!localStorage.getItem(STORE);
 export function forgetVault() { localStorage.removeItem(STORE); }
 
-export async function saveVault(phrase: string, password: string) {
+/** True if the saved vault came from "Restore" (it may have signed on another device). */
+export function vaultWasRestored(): boolean {
+  try { return !!(JSON.parse(localStorage.getItem(STORE) || "{}") as Stored).restored; } catch { return true; }
+}
+
+export async function saveVault(phrase: string, password: string, restored = false) {
   const entropy = mnemonicToEntropy(normalize(phrase), wordlist);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(password, salt);
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, entropy));
-  const s: Stored = { salt: b64(salt), iv: b64(iv), ct: b64(ct) };
+  const s: Stored = { salt: b64(salt), iv: b64(iv), ct: b64(ct), restored };
   localStorage.setItem(STORE, JSON.stringify(s));
   return entropy;
 }
@@ -76,7 +82,9 @@ function chainSeed(entropy: Uint8Array, chainId: number) {
 
 /** localStorage-backed ledger. Writes are synchronous, so a reservation is durable before signing. */
 class LocalLedger implements LeafLedger {
-  constructor(private readonly id: string) {}
+  constructor(private readonly id: string, private readonly restored: boolean) {}
+  /** #6: no local history for a restored phrase → the signer skips ahead. */
+  async isFresh() { return this.restored && localStorage.getItem(this.id) === null; }
   private read(): { epoch: number; hw: Record<string, number> } {
     try { return JSON.parse(localStorage.getItem(this.id) || "") ; } catch { return { epoch: 0, hw: {} }; }
   }
@@ -113,9 +121,14 @@ export async function openNetwork(entropy: Uint8Array, net: Net): Promise<NetSes
       try { localStorage.setItem(`qv:tree:${id}:${e}`, JSON.stringify(levels)); } catch { /* storage full: rebuild next time */ }
     },
   };
-  const signer = new QuantumSigner(seed, new LocalLedger(`qv:ledger:${id}`), KEY_HEIGHT, cache);
+  const signer = new QuantumSigner(seed, new LocalLedger(`qv:ledger:${id}`, vaultWasRestored()), KEY_HEIGHT, cache);
   const initialKey = signer.tree(0).publicKey();
+  // #2: the vault address is derived locally from the pinned factory (CREATE2), never taken from the RPC.
+  const address = vaultAddress(net.factory, initialKey.root, initialKey.pubSeed, initialKey.height, 0n);
   const factory = new Contract(net.factory, FACTORY_ABI, providerFor(net));
-  const address: string = await factory.accountAddress(initialKey.root, initialKey.pubSeed, initialKey.height, 0);
+  const rpcAddress: string | null = await factory.accountAddress(initialKey.root, initialKey.pubSeed, initialKey.height, 0).catch(() => null);
+  if (rpcAddress && rpcAddress.toLowerCase() !== address.toLowerCase()) {
+    throw new Error(`The network reported a different vault address than this app computes. Not using ${net.name} until that's resolved.`);
+  }
   return { net, signer, initialKey, address };
 }

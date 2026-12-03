@@ -79,6 +79,12 @@ export function digits(m: Uint8Array): number[] {
 
 export interface PQPublicKey { root: string; pubSeed: string; height: number; }
 
+const tagBytes = (t: string) => new TextEncoder().encode(t);
+/** Public seed of key epoch `epoch` (stored on-chain), used to locate the epoch after a restore. */
+export function pubSeedFor(masterSeed: Uint8Array, epoch: number): Uint8Array {
+  return keccak_256(cat(tagBytes("QV1/pub"), masterSeed, u256(BigInt(epoch))));
+}
+
 /**
  * One key "epoch" = one Merkle tree. Rotation moves to epoch + 1, derived from
  * the same master seed, so a single backed-up seed recovers every epoch.
@@ -96,9 +102,8 @@ export class PQKeyTree {
     if (height < 2 || height > 20) throw new Error("height out of range");
     this.height = height;
     this.epoch = epoch;
-    const tag = (s: string) => new TextEncoder().encode(s);
-    this.skSeed = keccak_256(cat(tag("QV1/sk"), masterSeed, u256(BigInt(epoch))));
-    this.pubSeed = keccak_256(cat(tag("QV1/pub"), masterSeed, u256(BigInt(epoch))));
+    this.skSeed = keccak_256(cat(tagBytes("QV1/sk"), masterSeed, u256(BigInt(epoch))));
+    this.pubSeed = pubSeedFor(masterSeed, epoch);
     this.chain = makeChainer(this.pubSeed);
     if (cachedLevels && cachedLevels.length === height + 1 && cachedLevels[0].length === 1 << height) {
       // Public Merkle nodes only (no secrets). Signatures are self-verified before use.
@@ -218,6 +223,12 @@ export interface LeafLedger {
   setHighWater(epoch: number, leaf: number): Promise<void>;
   getEpoch(): Promise<number>;
   setEpoch(epoch: number): Promise<void>;
+  /**
+   * True when this ledger has no history but the key may have signed elsewhere
+   * (restored phrase, cleared storage). The signer then skips ahead RESTORE_SKIP
+   * leaves so it can never re-sign a leaf whose signature might still be pending.
+   */
+  isFresh?(): Promise<boolean>;
 }
 
 export class MemoryLedger implements LeafLedger {
@@ -235,6 +246,8 @@ export class MemoryLedger implements LeafLedger {
  */
 export class QuantumSigner {
   static ROTATE_MARGIN = 2;
+  static RESTORE_SKIP = 32;
+  static MAX_EPOCH_SCAN = 100_000;
   private trees = new Map<number, PQKeyTree>();
 
   constructor(
@@ -265,21 +278,35 @@ export class QuantumSigner {
    */
   async signUserOpHash(
     userOpHash: string,
-    onChain: { root: string; nextLeaf: number },
+    onChain: { root: string; nextLeaf: number; pubSeed?: string },
     forceRotate = false,
   ): Promise<{ signature: string; leaf: number; epoch: number; rotatedTo?: PQPublicKey }> {
     let epoch = await this.ledger.getEpoch();
-    // Auto-advance if a rotation we signed earlier has landed.
-    if (hexlify(this.tree(epoch).root) !== onChain.root.toLowerCase()) {
-      if (hexlify(this.tree(epoch + 1).root) === onChain.root.toLowerCase()) {
-        epoch += 1;
-        await this.ledger.setEpoch(epoch);
-      } else {
+    const onRoot = onChain.root.toLowerCase();
+    if (hexlify(this.tree(epoch).root) !== onRoot) {
+      // Find the epoch whose public seed is on-chain (cheap: one hash per epoch), then confirm its root.
+      let found = -1;
+      if (onChain.pubSeed) {
+        const want = onChain.pubSeed.toLowerCase();
+        for (let e = 0; e < QuantumSigner.MAX_EPOCH_SCAN; e++) {
+          if (hexlify(pubSeedFor(this.masterSeed, e)) === want) { found = e; break; }
+        }
+      } else if (hexlify(this.tree(epoch + 1).root) === onRoot) {
+        found = epoch + 1;
+      }
+      if (found < 0 || hexlify(this.tree(found).root) !== onRoot) {
         throw new Error("on-chain key does not match this seed (wrong seed or ledger out of sync)");
       }
+      epoch = found;
+      await this.ledger.setEpoch(epoch);
     }
     const t = this.tree(epoch);
-    const leaf = Math.max(onChain.nextLeaf, (await this.ledger.getHighWater(epoch)) + 1);
+    let leaf = Math.max(onChain.nextLeaf, (await this.ledger.getHighWater(epoch)) + 1);
+    if (await this.ledger.isFresh?.()) {
+      // No local history: a signature from another device/session could still be pending
+      // for the next few leaves. Skipping is free (the contract allows gaps).
+      leaf = Math.max(leaf, Math.min(onChain.nextLeaf + QuantumSigner.RESTORE_SKIP, t.leafCount - 1));
+    }
     if (leaf >= t.leafCount) throw new Error("key tree exhausted");
 
     // 1) durably reserve BEFORE signing — a leaf is never handed out twice

@@ -128,6 +128,48 @@ async function main() {
   console.log(`scanner on funder EOA: ${s2.exposure} (${s2.txCount} txs)`);
   if (s2.exposure !== "exposed") throw new Error("scanner should flag a used EOA as exposed");
 
+  // ---- security fixes (#1, #2, #3)
+  const { userOpHashV07, packUserOp, vaultAddress, implementationOf } = await import("../src/lib/aa");
+  const { checkUserOp } = await import("../api/_forward");
+  const fac = new Contract(factoryAddr, fArt.abi, provider);
+  const k0 = session.initialKey;
+  const local = vaultAddress(factoryAddr, k0.root, k0.pubSeed, k0.height, 0n);
+  const onchain: string = await fac.accountAddress(k0.root, k0.pubSeed, k0.height, 0);
+  if (local !== onchain || local !== session.address) throw new Error("#2 local CREATE2 address mismatch");
+  if ((await fac.accountImplementation()).toLowerCase() !== implementationOf(factoryAddr).toLowerCase()) throw new Error("#2 implementation mismatch");
+  console.log("#2 vault address computed locally matches the factory ✓");
+
+  const acct = new Interface(["function execute(address,uint256,bytes)", "function transfer(address,uint256)"]);
+  const sample: any = {
+    sender: session.address, nonce: "0x5", callData: acct.encodeFunctionData("execute", [bob, 1n, "0x"]),
+    callGasLimit: "0x1d4c0", verificationGasLimit: "0x493e0", preVerificationGas: "0xea60",
+    maxFeePerGas: "0x3b9aca00", maxPriorityFeePerGas: "0x5f5e100",
+    paymaster: bob, paymasterVerificationGasLimit: "0x186a0", paymasterPostOpGasLimit: "0xc350", paymasterData: "0x1234",
+    signature: "0xdead",
+  };
+  const want: string = await ep.getUserOpHash(packUserOp(sample));
+  if (userOpHashV07(sample, EP, 31337) !== want) throw new Error("#1 local userOpHash mismatch");
+  if (userOpHashV07(sample, EP, 8453) === want) throw new Error("#1 chain id not bound");
+  console.log("#1 userOpHash computed locally matches EntryPoint (with paymaster fields) ✓");
+
+  const cfg = { chainId: 31337, factory: factoryAddr, rpc: RPC };
+  const expectPolicy = async (label: string, op: any, ok: boolean) => {
+    const why = await checkUserOp(op, cfg, provider);
+    if ((why === null) !== ok) throw new Error(`#3 policy wrong for: ${label} (${why})`);
+    console.log(`#3 ${ok ? "sponsor" : "refuse "} ${label}${why ? ` (${why})` : ""} ✓`);
+  };
+  await expectPolicy("deployed QuantumVault", sample, true);
+  await expectPolicy("ordinary wallet as sender", { ...sample, sender: await funder.getAddress() }, false);
+  await expectPolicy("some other contract as sender", { ...sample, sender: factoryAddr }, false);
+  await expectPolicy("non-execute callData", { ...sample, callData: acct.encodeFunctionData("transfer", [bob, 1n]) }, false);
+  const fresh = Wallet.createRandom().address;
+  const otherRoot = zeroPadValue("0x99", 32);
+  const fd = new Interface(fArt.abi).encodeFunctionData("createAccount", [otherRoot, otherRoot, 10, 0]);
+  const newVault = vaultAddress(factoryAddr, otherRoot, otherRoot, 10, 0n);
+  await expectPolicy("new vault deployed by our factory", { ...sample, sender: newVault, factory: factoryAddr, factoryData: fd }, true);
+  await expectPolicy("initCode from a different factory", { ...sample, sender: newVault, factory: fresh, factoryData: fd }, false);
+  await expectPolicy("initCode not matching sender", { ...sample, sender: fresh, factory: factoryAddr, factoryData: fd }, false);
+
   console.log("E2E OK");
   server.close();
 }

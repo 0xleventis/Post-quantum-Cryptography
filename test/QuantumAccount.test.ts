@@ -189,6 +189,39 @@ describe("QuantumAccount (post-quantum ERC-4337 wallet)", function () {
     await expect(ep.handleOps([op], bundler.address)).to.be.revertedWithCustomError(ep, "FailedOp");
   });
 
+  it("restore on a new device: finds the key epoch from chain and skips ahead past possibly-pending leaves", async () => {
+    // A fresh ledger (restored phrase) that starts at epoch 0 while the chain is already at epoch 1.
+    class FreshLedger extends MemoryLedger {
+      private touched = false;
+      async isFresh() { return !this.touched; }
+      async setHighWater(e: number, l: number) { this.touched = true; return super.setHighWater(e, l); }
+    }
+    const restored = new QuantumSigner(seed, new FreshLedger(), HEIGHT);
+    const before = await onChainKey();
+    expect(before.nextLeaf).to.be.lessThan(4);
+    const op = await buildOp(transferCall(alice.address, 1n));
+    const hash = await ep.getUserOpHash(op);
+    const r = await restored.signUserOpHash(hash, { root: before.root, nextLeaf: before.nextLeaf, pubSeed: before.pubSeed });
+    expect(r.epoch).to.equal(1); // discovered from the on-chain pubSeed
+    // skip-ahead clamps to the last leaf of this small test tree, which forces a rotation
+    expect(r.leaf).to.equal(15);
+    expect(r.rotatedTo).to.not.equal(undefined);
+    op.signature = r.signature;
+    await (await ep.handleOps([op], bundler.address)).wait();
+    const after = await onChainKey();
+    expect(after.root).to.equal(r.rotatedTo!.root);
+    // keep the main test signer in sync with the new epoch
+    await ledger.setEpoch(2);
+  });
+
+  it("restore with no pubSeed hint and a wrong seed is refused", async () => {
+    const other = new QuantumSigner(keccak_256(new TextEncoder().encode("someone else")), new MemoryLedger(), HEIGHT);
+    const k = await onChainKey();
+    let threw = false;
+    try { await other.signUserOpHash(ethers.ZeroHash, { root: k.root, nextLeaf: k.nextLeaf, pubSeed: k.pubSeed }); } catch { threw = true; }
+    expect(threw).to.equal(true);
+  });
+
   it("only a PQ-signed op can upgrade the account", async () => {
     const impl2 = await (await ethers.getContractFactory("QuantumAccount")).deploy(await ep.getAddress());
     await expect(account.connect(alice).upgradeToAndCall(await impl2.getAddress(), "0x"))
