@@ -64,7 +64,7 @@ export default function App() {
 
       {!net.testnet && tab !== "scan" && (
         <p className="notice" role="note">
-          These contracts haven't been audited yet. Try QuantumVault on Base Sepolia before moving real funds.
+          beta stage
         </p>
       )}
 
