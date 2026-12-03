@@ -1,3 +1,5 @@
+import { Buffer } from "buffer";
+(globalThis as any).Buffer ??= Buffer; // @solana/web3.js expects Node's Buffer
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";

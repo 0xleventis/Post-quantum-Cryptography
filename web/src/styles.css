@@ -162,6 +162,10 @@ meter::-webkit-meter-suboptimum-value { background: var(--rose); }
 .progress span { display: block; height: 100%; width: 40%; background: var(--grad); animation: sweep 1.2s ease-in-out infinite; }
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
+.pending { padding: 1rem 1.1rem; border-left: 3px solid #c9b6ff; background: var(--surface); margin-bottom: 1.25rem; max-width: none; }
+.pending p { margin: 0; }
+.note { margin: 0; padding: 0.75rem 1rem; border-left: 3px solid var(--ice); background: var(--surface); color: #c9c6dd; }
+
 /* ---------------------------------------------------------------- controls */
 label { display: flex; flex-direction: column; gap: 0.4rem; color: var(--muted); font-size: var(--s-1); }
 label.check { flex-direction: row; align-items: center; gap: 0.6rem; color: var(--text); font-size: var(--s0); }

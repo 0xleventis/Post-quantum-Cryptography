@@ -24,14 +24,14 @@ export function VaultView(props: {
   return <Dashboard session={session} onLock={() => props.setEntropy(null)} />;
 }
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+export function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="panel"><h1 className="title">{title}</h1>{children}</section>;
 }
-const Progress = () => <div className="progress" role="progressbar" aria-label="Working"><span /></div>;
+export const Progress = () => <div className="progress" role="progressbar" aria-label="Working"><span /></div>;
 
 /* ------------------------------------------------------------------ locked / create / restore */
 
-function Locked({ setEntropy }: { setEntropy: (e: Uint8Array) => void }) {
+export function Locked({ setEntropy }: { setEntropy: (e: Uint8Array) => void }) {
   const stored = hasStoredVault();
   const [mode, setMode] = useState<Mode>("start");
   const [pw, setPw] = useState("");

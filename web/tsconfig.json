@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
@@ -10,14 +14,29 @@
     "noEmit": true,
     "isolatedModules": true,
     "allowImportingTsExtensions": false,
-    "types": ["vite/client"],
+    "types": [
+      "vite/client"
+    ],
     "baseUrl": ".",
     "paths": {
-      "@sdk/*": ["../sdk/*"],
-      "ethers": ["./node_modules/ethers"],
-      "hash-wasm": ["./node_modules/hash-wasm"],
-      "@noble/hashes/*": ["./node_modules/@noble/hashes/*"]
+      "@sdk/*": [
+        "../sdk/*"
+      ],
+      "ethers": [
+        "./node_modules/ethers"
+      ],
+      "hash-wasm": [
+        "./node_modules/hash-wasm"
+      ],
+      "@noble/hashes/*": [
+        "./node_modules/@noble/hashes/*"
+      ]
     }
   },
-  "include": ["src", "../sdk"]
+  "include": [
+    "src",
+    "../sdk",
+    "vendor/winterwallet/src",
+    "e2e"
+  ]
 }
