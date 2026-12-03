@@ -80,7 +80,7 @@ export default function App() {
         <p>
           Hash-based signatures (WOTS+ under a Merkle tree) verified on-chain by an ERC-4337 account.
           Your recovery phrase never leaves this browser.{" "}
-          <a className="link" href="https://github.com/0xleventis/post-quantum-ccyptography-bypass" target="_blank" rel="noreferrer">Source code</a>
+          <a className="link" href="https://github.com/0xLeventis/quantumvault" target="_blank" rel="noreferrer">Source code</a>
         </p>
       </footer>
     </div>
